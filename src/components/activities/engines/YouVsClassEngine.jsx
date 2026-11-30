@@ -315,6 +315,15 @@ export default function YouVsClassEngine({
     const [isSummonerOpen, setIsSummonerOpen] = useState(false);
     const [recentlyMovedId, setRecentlyMovedId] = useState(null);
 
+    useEffect(() => {
+        if (initialConfig?.title) {
+            setActivityTitle(initialConfig.title);
+        }
+        if (initialConfig && 'sheetId' in initialConfig) {
+            setSheetId(initialConfig.sheetId || null);
+        }
+    }, [initialConfig]);
+
     const baselinePoints = initialConfig?.settings?.baselinePoints || session?.active_question_data?.settings?.baselinePoints || 500;
     const inputMode = initialConfig?.settings?.inputMode || session?.active_question_data?.settings?.inputMode || 'multiple_choice';
 

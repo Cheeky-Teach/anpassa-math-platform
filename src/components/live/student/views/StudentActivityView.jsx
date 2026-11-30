@@ -11,6 +11,7 @@ import DynamicResponseInput from '../components/DynamicResponseInput';
 import StudentQuickPracticeDrawer from '../../../activities/shared/StudentQuickPracticeDrawer';
 import QuestionPromptCard from '../../../shared/QuestionPromptCard';
 import QuestionResponseBox from '../../../shared/QuestionResponseBox';
+import VisualRenderer from '../../../visuals/VisualRenderer';
 import { 
     Send, CheckCircle2, Loader2, Trophy, 
     Calculator, PenTool, LogOut, Zap, Users, ShieldAlert, EyeOff

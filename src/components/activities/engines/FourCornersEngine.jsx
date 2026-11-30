@@ -247,13 +247,22 @@ export default function FourCornersEngine({
 
     // Unified single mount/sync effect
     useEffect(() => {
+        if (initialConfig?.title) {
+            setActivityTitle(initialConfig.title);
+        }
+        if (initialConfig && 'sheetId' in initialConfig) {
+            setSheetId(initialConfig.sheetId || null);
+        }
+    }, [initialConfig]);
+    
+    useEffect(() => {
         if (initialFormattedRounds.length > 0 && rounds.length === 0) {
             setRounds(initialFormattedRounds);
             if (session?.active_question_data?.activeTile) {
                 setViewMode('play');
             }
         }
-    }, [initialFormattedRounds, session]);
+    }, [initialFormattedRounds, session, rounds.length]);
 
     const [activeRoundIndex, setActiveRoundIndex] = useState(() => {
         const saved = session?.active_question_data?.roundIndex;

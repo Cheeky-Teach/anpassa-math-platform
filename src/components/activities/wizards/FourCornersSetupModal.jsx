@@ -170,6 +170,79 @@ export default function FourCornersSetupModal({
         }
     ], []);
 
+    const extractSheetQuestions = (sheet) => {
+        if (!sheet) return [];
+        if (sheet.type === 'board') return sheet.packet?.livePacket || [];
+        if (Array.isArray(sheet.packet)) return sheet.packet;
+        return sheet.packet?.questions || [];
+    };
+
+    const buildCornerItemFromRaw = (raw, idx, sourceTag = 'worksheet_exact', overrideTopicId = null, overrideVariationKey = null) => {
+        const rd = raw.renderData || raw.resolvedData?.renderData || raw.data?.renderData || raw || {};
+        const resolved = raw.resolvedData || raw;
+        const isWp = Boolean(
+            raw.wordProblem ||
+            resolved.wordProblem ||
+            rd.isWordProblemApplied ||
+            resolved.metadata?.isWordProblemApplied
+        );
+        const answer =
+            extractDecodedAnswer(resolved) ||
+            extractDecodedAnswer(rd) ||
+            extractDecodedAnswer(raw) ||
+            raw.answer ||
+            rd.answer ||
+            '';
+        const rawExistingOptions = rd.options || raw.options || resolved.options;
+
+        const options = (Array.isArray(rawExistingOptions) && rawExistingOptions.length === 4)
+            ? normalizeQuestionOptions(rawExistingOptions, answer)
+            : generateDistractors({
+                correctAnswer: answer,
+                topicId: overrideTopicId || raw.topicId || resolved.topicId || rd.topicId || '',
+                renderData: { ...rd, options: null },
+                resolvedData: resolved,
+                raw
+            });
+
+        const correctOpt = options.find(o => o.isCorrect || String(o.label) === String(answer));
+        const correctCornerId = correctOpt ? correctOpt.id : 'A';
+        const topicId = overrideTopicId || raw.topicId || resolved.topicId || rd.topicId || raw.topic_ids?.[0] || 'custom';
+
+        return {
+            id: crypto.randomUUID(),
+            roundIndex: idx,
+            name: raw.name || `${lang === 'sv' ? 'Runda' : 'Round'} ${idx + 1}`,
+            topicId,
+            variationKey: overrideVariationKey || raw.variationKey || resolved.variationKey || null,
+            source: sourceTag,
+            wordProblem: isWp,
+            showText: raw.showText !== false,
+            showLatex: raw.showLatex !== undefined ? raw.showLatex : !isWp,
+            showVisual: raw.showVisual !== false,
+            renderData: {
+                ...rd,
+                options,
+                answer: correctCornerId,
+                rawAnswerValue: answer,
+                isWordProblemApplied: isWp
+            },
+            responseSpec: { type: 'single_choice', answer: correctCornerId, options }
+        };
+    };
+
+    const fetchFreshSeededRound = async (seed, idx, sourceTag = 'generator_reroll') => {
+        const topicId = seed.topicId || 'basic_arithmetic';
+        const params = new URLSearchParams({ topic: topicId, lang });
+        if (seed.variationKey) params.set('variation', seed.variationKey);
+        if (seed.wordProblem) params.set('wordProblem', 'true');
+
+        const res = await fetch(`/api/question?${params.toString()}`);
+        if (!res.ok) return null;
+        const data = await res.json();
+        return buildCornerItemFromRaw(data, idx, sourceTag, topicId, seed.variationKey || data.variationKey || null);
+    };
+
     const eligibleSheets = useMemo(() => {
         return (savedSheets || []).filter(sheet => {
             const matchesSearch = (sheet.title || '').toLowerCase().includes(searchTerm.toLowerCase());
@@ -199,79 +272,64 @@ export default function FourCornersSetupModal({
         setIsGenerating(true);
         try {
             let preparedQuestions = [];
+            let suggestedTitle = null;
+            let existingActivitySheetId = null;
 
             if (startMode === 'library' && loadedSheet?.questions?.length > 0) {
                 const rawList = loadedSheet.questions;
+                suggestedTitle = loadedSheet.title || null;
+                if (loadedSheet.type === 'activity_four_corners' && loadedSheet.id !== 'active_source_packet') {
+                    existingActivitySheetId = loadedSheet.id;
+                }
+
+                const seeds = rawList.map(q => {
+                    const resolved = q.resolvedData || q;
+                    const rd = q.renderData || resolved.renderData || {};
+                    const rawTopic = q.topicId || resolved.topicId || rd.topicId || q.topic_ids?.[0] || null;
+                    const cleanTopic = rawTopic && rawTopic !== 'imported' && rawTopic !== 'custom' ? rawTopic : null;
+                    return {
+                        topicId: cleanTopic,
+                        variationKey: q.variationKey || resolved.variationKey || null,
+                        wordProblem: Boolean(q.wordProblem || resolved.wordProblem || rd.isWordProblemApplied),
+                        fallbackRaw: q
+                    };
+                });
 
                 if (importStrategy === 'exact') {
-                    const exactRounds = rawList.slice(0, questionCount).map((raw, idx) => {
-                        const rd = raw.renderData || raw.resolvedData?.renderData || raw.data?.renderData || raw || {};
-                        const resolved = raw.resolvedData || raw;
-                        const answer = extractDecodedAnswer(resolved) || extractDecodedAnswer(rd) || raw.answer || rd.answer || '';
-                        const rawExistingOptions = rd.options || raw.options || resolved.options;
+                    const exactSlice = rawList.slice(0, questionCount);
+                    const exactRounds = exactSlice.map((raw, idx) =>
+                        buildCornerItemFromRaw(raw, idx, 'worksheet_exact')
+                    );
 
-                        const options = (Array.isArray(rawExistingOptions) && rawExistingOptions.length === 4)
-                            ? normalizeQuestionOptions(rawExistingOptions, answer)
-                            : generateDistractors({
-                                correctAnswer: answer,
-                                topicId: raw.topicId || resolved.topicId || rd.topicId || '',
-                                renderData: { ...rd, options: null },
-                                resolvedData: resolved,
-                                raw
-                            });
-
-                        return {
-                            id: raw.id || crypto.randomUUID(),
-                            roundIndex: idx + 1,
-                            name: raw.name || `${lang === 'sv' ? 'Uppgift' : 'Question'} ${idx + 1}`,
-                            topicId: raw.topicId || resolved.topicId || raw.renderData?.topicId || (raw.topic_ids?.[0]) || 'imported',
-                            variationKey: raw.variationKey || resolved.variationKey || null,
-                            source: 'worksheet_exact',
-                            renderData: { ...rd, options, answer },
-                            responseSpec: { type: 'single_choice', answer, options }
-                        };
-                    });
-
-                    // Top up remaining rounds if user asked for more than the sheet contains
                     const remaining = questionCount - exactRounds.length;
                     if (remaining > 0) {
-                        const seeds = rawList.map(q => ({
-                            topicId: q.topicId || q.resolvedData?.topicId || q.renderData?.topicId || 'basic_arithmetic',
-                            variationKey: q.variationKey || q.resolvedData?.variationKey || null
-                        }));
-                        const extraPromises = Array.from({ length: remaining }).map(async (_, i) => {
+                        const extraPromises = Array.from({ length: remaining }).map((_, i) => {
                             const seed = seeds[i % seeds.length];
-                            const url = `/api/question?topic=${seed.topicId}${seed.variationKey ? `&variation=${seed.variationKey}` : ''}&lang=${lang}`;
-                            const res = await fetch(url);
-                            if (!res.ok) return null;
-                            const data = await res.json();
-                            const rd = data.renderData || {};
-                            const answer = extractDecodedAnswer(data) || extractDecodedAnswer(rd) || data.answer || rd.answer || '';
-                            const rawExistingOptions = data.options || rd.options;
-                            const options = (Array.isArray(rawExistingOptions) && rawExistingOptions.length === 4)
-                                ? normalizeQuestionOptions(rawExistingOptions, answer)
-                                : generateDistractors({ correctAnswer: answer, topicId: seed.topicId, renderData: { ...rd, options: null }, raw: data });
-
-                            return {
-                                id: crypto.randomUUID(),
-                                roundIndex: exactRounds.length + i + 1,
-                                name: `${lang === 'sv' ? 'Runda' : 'Round'} ${exactRounds.length + i + 1}`,
-                                topicId: seed.topicId,
-                                variationKey: seed.variationKey || data.variationKey || null,
-                                source: 'generator_topup',
-                                renderData: { ...rd, options, answer },
-                                responseSpec: { type: 'single_choice', answer, options }
-                            };
+                            if (!seed.topicId) {
+                                return Promise.resolve(buildCornerItemFromRaw(seed.fallbackRaw, exactRounds.length + i, 'worksheet_exact_repeat'));
+                            }
+                            return fetchFreshSeededRound(seed, exactRounds.length + i, 'generator_topup');
                         });
                         const extras = (await Promise.all(extraPromises)).filter(Boolean);
                         preparedQuestions = [...exactRounds, ...extras];
                     } else {
                         preparedQuestions = exactRounds;
                     }
+                } else if (importStrategy === 'reroll_domain') {
+                    const rerollPromises = Array.from({ length: questionCount }).map((_, idx) => {
+                        const seed = seeds[idx % seeds.length];
+                        if (!seed.topicId) {
+                            return Promise.resolve(buildCornerItemFromRaw(seed.fallbackRaw, idx, 'custom_fallback'));
+                        }
+                        return fetchFreshSeededRound(seed, idx, 'generator_reroll');
+                    });
+                    preparedQuestions = (await Promise.all(rerollPromises)).filter(Boolean);
                 }
             }
 
             onLaunch({
+                title: suggestedTitle,
+                sheetId: existingActivitySheetId,
                 initialQuestions: preparedQuestions,
                 initialViewMode: 'curate',
                 settings: {
