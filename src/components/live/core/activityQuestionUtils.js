@@ -157,18 +157,30 @@ export async function broadcastRoomQuestionState({
 
 /**
  * 5. SAFE ROOM CLOSURE
- * Matches the Supabase rooms schema (`status: 'closed'`).
+ * Matches the Supabase rooms schema (`status: 'closed'`) while preserving packet history for reports.
  */
 export async function closeActiveRoom(roomId) {
     if (!roomId) return { success: false, error: 'No roomId provided' };
     try {
+        const { data: existingRoom } = await supabase
+            .from('rooms')
+            .select('active_question_data')
+            .eq('id', roomId)
+            .maybeSingle();
+
+        let existingData = existingRoom?.active_question_data || {};
+        if (typeof existingData === 'string') {
+            try { existingData = JSON.parse(existingData); } catch { existingData = {}; }
+        }
+
         const { error } = await supabase
             .from('rooms')
             .update({
                 status: 'closed',
                 active_question_data: {
+                    ...existingData,
                     terminated: true,
-                    mode: 'terminated'
+                    closed_at: new Date().toISOString()
                 }
             })
             .eq('id', roomId);
@@ -231,12 +243,14 @@ export async function escalateActivityToLiveRoom({
     settings = {},
     initialBroadcastData = null
 }) {
+    const normalizedPacket = Array.isArray(packet) ? packet : (packet?.tiles || packet?.livePacket || []);
+
     const newRoom = await liveCreateRoom({
         teacherId,
         profile,
         title: title || "Live Session",
         mode,
-        packet: Array.isArray(packet) ? packet : (packet?.tiles || packet?.livePacket || []),
+        packet: normalizedPacket,
         settings: {
             ...settings,
             deliveryMode: 'digital'
@@ -253,6 +267,8 @@ export async function escalateActivityToLiveRoom({
             activeQuestionData: {
                 mode,
                 gameKey: gameKey || mode.replace('activity_', ''),
+                packet: normalizedPacket,
+                livePacket: normalizedPacket,
                 ...initialBroadcastData,
                 updated_at: new Date().toISOString()
             }

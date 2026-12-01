@@ -1086,28 +1086,75 @@ function App() {
         }
     };
 
+    const extractRoomPacketArray = async (roomData) => {
+        let aqd = roomData?.active_question_data;
+        if (typeof aqd === 'string') {
+            try { aqd = JSON.parse(aqd); } catch { aqd = {}; }
+        }
+
+        let rawList =
+            aqd?.packet ||
+            aqd?.livePacket ||
+            aqd?.board?.tiles ||
+            roomData?.packet ||
+            [];
+
+        if ((!rawList || rawList.length === 0) && roomData?.active_worksheet_id) {
+            const { data: sheet } = await supabase
+                .from('saved_sheets')
+                .select('packet')
+                .eq('id', roomData.active_worksheet_id)
+                .maybeSingle();
+
+            if (sheet?.packet) {
+                rawList = Array.isArray(sheet.packet)
+                    ? sheet.packet
+                    : (sheet.packet.livePacket || sheet.packet.tiles || []);
+            }
+        }
+
+        if ((!rawList || rawList.length === 0) && aqd?.activeQuestion) {
+            rawList = [aqd.activeQuestion];
+        }
+
+        if (Array.isArray(rawList)) return rawList;
+        if (rawList && typeof rawList === 'object') return Object.values(rawList);
+        return [];
+    };
+
     const handleViewArchiveReport = async (archivedRoom) => {
         setLoadingProfile(true);
         try {
-            const { data: responses, error } = await supabase.from('responses').select('*').eq('room_id', archivedRoom.id);
+            const { data: responses, error } = await supabase
+                .from('responses')
+                .select('*')
+                .eq('room_id', archivedRoom.id);
             if (error) throw error;
+
+            const safePacket = await extractRoomPacketArray(archivedRoom);
             setActiveRoom(archivedRoom);
-            setSavedPacket(archivedRoom.active_question_data.packet);
-            setReportData(responses);
+            setSavedPacket(safePacket);
+            setReportData(Array.isArray(responses) ? responses : []);
             setView('live_report');
         } catch (e) {
-            alert("Kunde inte hämta rapporten.");
+            console.error("Archive report error:", e);
+            alert(lang === 'sv' ? "Kunde inte hämta rapporten." : "Could not fetch report.");
         } finally {
             setLoadingProfile(false);
         }
     };
 
-    const handleEditArchivedPacket = (archivedRoom) => {
-        if (!archivedRoom?.active_question_data?.packet) return;
+    const handleEditArchivedPacket = async (archivedRoom) => {
+        const safePacket = await extractRoomPacketArray(archivedRoom);
+        if (!safePacket.length) return;
         setEditingSheetId(null);
-        setSavedPacket(archivedRoom.active_question_data.packet);
+        setSavedPacket(safePacket);
         setSheetTitle(archivedRoom.title || "Kopia av " + archivedRoom.class_code);
-        const mode = archivedRoom.active_question_data.mode || 'worksheet';
+        let aqd = archivedRoom.active_question_data;
+        if (typeof aqd === 'string') {
+            try { aqd = JSON.parse(aqd); } catch { aqd = {}; }
+        }
+        const mode = aqd?.mode || 'worksheet';
         setStudioMode(mode);
         setView('question_studio');
     };
@@ -1604,7 +1651,7 @@ function App() {
                 ) : view === 'live_report' && activeRoom && reportData ? (
                     <LandscapeReport
                         session={activeRoom}
-                        packet={savedPacket}
+                        packet={Array.isArray(savedPacket) ? savedPacket : []}
                         responses={reportData}
                         onClose={() => {
                             if (activeRoom.status === 'closed') {
